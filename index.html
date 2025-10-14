@@ -1,0 +1,228 @@
+<!doctype html>
+<html>
+  <head>
+    <!-- META -->
+    <meta charset="UTF-8">
+    <meta name="description" content="Convert nested JSON into CSV with SQL table preview">
+    <meta name="keywords" content="JSON,CSV,SQL,convert,dataset,sqlite">
+    <meta name="author" content="Alex Shi">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>j2csv</title>
+    <!-- SQL -->
+    <script src='https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.2.2/dist/sql-asm.js'></script>
+    <!-- EDITOR -->
+    <script src='https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.52.2/codemirror.min.js'></script>
+    <link rel="stylesheet" href='https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.52.2/codemirror.min.css'>
+    <script src='https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.52.2/mode/javascript/javascript.min.js'></script>
+    <script src='https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.52.2/mode/sql/sql.min.js'></script>
+    <script src='https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.52.2/mode/mathematica/mathematica.min.js'></script>
+    <!-- FONT -->
+    <link href="https://fonts.googleapis.com/css2?family=Inconsolata&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- LODASH -->
+    <script src='https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.15/lodash.min.js'></script>
+    <!-- STYLL -->
+    <link href="./index.css" rel='stylesheet'>
+    <!-- JS -->
+    <script src='./js/convert-xml.js'></script>
+    <script src='./js/db-func.js'></script>
+    <script src='./js/data-loader.js'></script>
+    <script src='./js/test.js'></script>
+    <script src='./js/utils.js'></script>
+  </head>
+  <body onload='load_sample()'>
+    <img id='sizeChanger' class='expand' onclick='toggleSizeState()' src='fullscreen.png'>
+    <div class='centered-content small'>
+      <p class='title'>j2csv
+        <span class='subtitle'>
+          <a id='plug' target='_blank' href='https://alexshi.me/home.html'>
+            by alex shi
+          </a>
+          <a id='github' target='_blank' href='https://github.com/alexshi0000/j2csv'>
+            view on GitHub
+          </a>
+        </span>
+      </p>
+      <p class='para'>j2csv is a lightweight tool that i built to leverage performance on the web with <a style='color: inherit; font-weight: 500' href='https://github.com/sql-js/sql.js' target='_blank'>sql.js</a> and <a style='color: inherit; font-weight: 500' href='https://lodash.com/' target='_blank'>lodash</a></p>
+      <p class='para'>with it,&nbsp you can create csv files from json datasets and filter / explore useful information</p>
+      <p class='para'>here are some sample datasets:
+        <a style='color: inherit; font-weight: 500' href='https://data.nasa.gov/resource/2vr3-k9wn.json' target='_blank'>nasa</a>,
+        <a style='color: inherit; font-weight: 500' href='http://jsonvat.com/' target='_blank'>eu-vat-rates</a>, and
+        <a style='color: inherit; font-weight: 500' href='https://healthycanadians.gc.ca/recall-alert-rappel-avis/api/recent/en' target='_blank'>covid-19</a>
+      </p>
+      <div class='separator' style='padding: 1px'></div>
+      <p class='subtitle'>JSON</p>
+    </div>
+    <div class='code-container small'>
+      <textarea id='json-editor'></textarea>
+    </div>
+    <script>
+      var jsonEditor = CodeMirror.fromTextArea(document.getElementById('json-editor'), {
+        lineNumbers: true,
+        mode: 'javascript',
+        indentWithTabs: true,
+        tabSize: 4,
+        smartIndent: true,
+        indentUnit: 4,
+        lineWrapping: true,
+      })
+      function load() {
+        try {
+          var ugly = jsonEditor.getValue()
+          var obj = JSON.parse(ugly);
+          var pretty = JSON.stringify(obj, undefined, 2);
+          jsonEditor.setValue(pretty);
+          loadIntoDB(obj, '')
+          getTableList()
+        } catch (err) {
+          alert('JSON is not valid')
+          return failed
+        }
+        return success
+      }
+      function load_xml() {
+        try {
+          var xmlCode = jsonEditor.getValue()
+          console.log(xmlCode)
+          parser = new DOMParser()
+          var xml = parser.parseFromString(xmlCode,"text/xml");
+          var parsedXML = xmlToJson(xml)
+          console.log(parsedXML)
+          var pretty = JSON.stringify(parsedXML, undefined, 2)
+          jsonEditor.setValue(pretty.replace(/[#@]/g), 'unknownchar') //add any unwanted characters here
+          load()
+        } catch (err) {
+          console.log(err)
+          alert('XML is not valid')
+        }
+        return success
+      }
+      function load_sample() {
+        fetch('preload.json')
+          .then(res => res.json())
+          .then(json => jsonEditor.setValue(JSON.stringify(json)))
+      }
+    </script>
+    <div class='centered-content small'>
+      <button type='button' class='button' onclick='load()'>&nbsp&nbsp&nbspload json</button>
+      <div class='separator'></div>
+      <div class='separator'></div>
+
+      <p class='subtitle'>TABLES</p>
+      <div id='table-list'>
+        <div class='pill tiny'>no tables found</div>
+      </div>
+      <div class='separator'></div>
+
+      <p class='subtitle' id='preview-title'>PREVIEW</p>
+      <div id='preview-table-wrapper' class='scrollable' style='padding-top: 4px'>
+        <table id='preview-table'>
+          <p class='para' id='empty-tag'>Empty table</p>
+        </table>
+      </div>
+      <div class='separator'></div>
+      <div class='separator'></div>
+      <p class='subtitle'>QUERY</p>
+    </div>
+    <div class='code-container small'>
+      <textarea id='sql-editor'></textarea>
+    </div>
+    <script>
+      var sqlEditor = CodeMirror.fromTextArea(document.getElementById('sql-editor'), {
+        lineNumbers: true,
+        mode: 'sql',
+        indentWithTabs: true,
+        tabSize: 4,
+        indentUnit: 4,
+        lineWrapping: true,
+      })
+      sqlEditor.setSize(null,106)
+      function sqlEditorClear() {
+        sqlEditor.setValue('')
+      }
+      function resetView() {
+        generatePreviewable([])
+        currentPreviewState = [] //previewable state is null
+        csvPreview() //now call csv preview again to update based on this state
+        //remove numbers
+        previewTitle = document.getElementById('preview-title')
+        empty = document.getElementById('empty-tag')
+        previewTitle.innerHTML = 'PREVIEW'
+        empty.style.display = ''
+      }
+      function query() {
+        try {
+          var query = sqlEditor.getValue()
+          var csv_rows = tableSelect(query)
+          // console.table(csv_rows)
+          if (csv_rows !== failed) {
+            generatePreviewable(csv_rows)
+            currentPreviewState = csv_rows // add this to the current preview state
+            csvPreview()
+            //add the numbers to title
+            previewTitle = document.getElementById('preview-title')
+            empty = document.getElementById('empty-tag')
+            if (csv_rows.length > 1) {
+              previewTitle.innerHTML = 'PREVIEW ( ' + (csv_rows.length - 1) + ' )'
+              empty.style.display = 'none'
+            } else {
+              previewTitle.innerHTML = 'PREVIEW'
+              empty.style.display = ''
+            }
+          } else {
+            throw 'invalid sql'
+          }
+        } catch (err) {
+          alert('SQL is not valid')
+        }
+      }
+      function preloadQuery(tableButton) {
+        tableVal = tableNames[tableButton]
+        sqlEditor.setValue('SELECT *\nFROM '+tableVal)
+        query()
+      }
+    </script>
+    <div class='centered-content small'>
+      <button type='button' class='button' onclick='query()'>run sql query</button>
+      <button type='button' class='button' onclick='tableDropAll()' style='float: left'>drop tables</button>
+      <div class='separator'></div>
+      <div class='separator'></div>
+      <div class='separator'></div>
+      <div class='separator'></div>
+      <p class='subtitle'>CSV</p>
+    </div>
+    <div class='code-container small'>
+      <textarea id='csv-editor'></textarea>
+    </div>
+    <script>
+      var csvEditor = CodeMirror.fromTextArea(document.getElementById('csv-editor'), {
+        indentWithTabs: true,
+        mode: 'mathematica',
+        tabSize: 4,
+        indentUnit: 4,
+        lineWrapping: true,
+      })
+      csvEditor.setSize(null,250)
+      function csvPreview() {
+        let csvContent = "data:text/csv;charset=utf-8,";
+        let preview = ''
+        currentPreviewState.forEach(function(rowArray) {
+          let row = rowArray.join(",");
+          csvContent += row + "\r\n";
+          preview += row + "\r\n";
+        });
+        downloadable = csvContent
+        csvEditor.setValue(preview)
+      }
+    </script>
+    <div class='centered-content small'>
+      <button type='button' class='button' onclick='download()'>download csv file</button>
+    </div>
+    <div>
+      <p class='footer'>© 2020 all rights reserved.&nbsp feel free to request a feature
+        <a style='color: inherit; font-weight: 600' href='./contact.html'>here<a>
+      </p>
+    </div>
+  </body>
+</html>
